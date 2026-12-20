@@ -46,7 +46,7 @@
     #result { min-height:1.5em; margin:2px 0 13px; color:var(--muted); font-size:.88rem; }
     #result.error { color:#a32e2a; font-weight:650; }
     .board-wrap { overflow-x:auto; padding:3px 0 6px; }
-    .board { display:grid; grid-template-columns:repeat(9,minmax(0,1fr)); gap:8px; width:min(100%,900px); }
+    .board { display:grid; grid-template-columns:repeat(9,minmax(0,1fr)); gap:8px; width:min(100%,900px); touch-action:none; user-select:none; }
     .cell { aspect-ratio:1; position:relative; display:grid; place-items:center; border:1px solid #d8dcd3; border-radius:7px; background:#f3f4ef; color:#57312c; cursor:pointer; padding:0; transition:background-color .12s ease,transform .12s ease; }
     .cell:hover { transform:translateY(-1px); border-color:#89988b; }
     .cell .pct { font-size:clamp(.58rem,1.8vw,.79rem); font-weight:700; color:#fff; text-shadow:0 1px 2px #000,0 0 4px #000; }
@@ -313,15 +313,56 @@
     }
     function buildBoard() {
       const host = document.getElementById("board"); host.replaceChildren();
+      let drag = null;
+      function setEmpty(index,empty) {
+        const cells = new Set(state.empty);
+        if (cells.has(index)===empty) return false;
+        if (empty) cells.add(index); else cells.delete(index);
+        state.empty = [...cells].sort((a,b)=>a-b);
+        return true;
+      }
       for (let i=0;i<ROWS*COLS;i++) {
         const cell = document.createElement("button"); cell.type = "button"; cell.className = "cell"; cell.dataset.index = String(i);
         cell.setAttribute("role","gridcell"); cell.setAttribute("aria-label",`${Math.floor(i/COLS)+1}행 ${i%COLS+1}열, 미지정`);
-        cell.addEventListener("click", () => {
-          const set = new Set(state.empty); if (set.has(i)) set.delete(i); else set.add(i);
-          state.empty = [...set].sort((a,b)=>a-b); saveState(); scheduleCalculation();
+        cell.addEventListener("click", event => {
+          if (event.detail!==0 || drag) return;
+          setEmpty(i,!state.empty.includes(i)); paintBoard(null,null); saveState(); scheduleCalculation();
         });
         host.append(cell);
       }
+      host.addEventListener("pointerdown",event=>{
+        const cell=event.target.closest(".cell");
+        if (!cell || drag || !event.isPrimary || event.button!==0) return;
+        event.preventDefault();
+        const index=Number(cell.dataset.index), rect=cell.getBoundingClientRect();
+        drag={id:event.pointerId,empty:!state.empty.includes(index),x:event.clientX,y:event.clientY,step:Math.max(1,Math.min(rect.width,rect.height)/2)};
+        host.setPointerCapture(event.pointerId);
+        cancelCalculation(); lastResult=null;
+        setEmpty(index,drag.empty); paintBoard(null,null);
+      });
+      function moveDrag(event) {
+        if (!drag || event.pointerId!==drag.id) return;
+        const dx=event.clientX-drag.x, dy=event.clientY-drag.y;
+        const steps=Math.max(1,Math.ceil(Math.hypot(dx,dy)/drag.step));
+        let changed=false;
+        for (let i=1;i<=steps;i++) {
+          const cell=document.elementFromPoint(drag.x+dx*i/steps,drag.y+dy*i/steps)?.closest(".cell");
+          if (cell && host.contains(cell) && setEmpty(Number(cell.dataset.index),drag.empty)) changed=true;
+        }
+        drag.x=event.clientX; drag.y=event.clientY;
+        if (changed) paintBoard(null,null);
+      }
+      function finishDrag(event) {
+        if (!drag || event.pointerId!==drag.id) return;
+        if (event.type==="pointerup") moveDrag(event);
+        drag=null;
+        if (host.hasPointerCapture(event.pointerId)) host.releasePointerCapture(event.pointerId);
+        saveState(); scheduleCalculation();
+      }
+      host.addEventListener("pointermove",moveDrag);
+      host.addEventListener("pointerup",finishDrag);
+      host.addEventListener("pointercancel",finishDrag);
+      host.addEventListener("lostpointercapture",finishDrag);
     }
     function updatePresetSelection() {
       const matchingPreset=findMatchingPreset();
@@ -343,7 +384,8 @@
       if (occupied > ROWS*COLS-state.empty.length) return {impossible:true};
       return {items:result};
     }
-    function scheduleCalculation() { clearTimeout(debounce); if(activeWorker){activeWorker.terminate();activeWorker=null;} calculationId++; debounce=setTimeout(calculate,180); }
+    function cancelCalculation() { clearTimeout(debounce); if(activeWorker){activeWorker.terminate();activeWorker=null;} calculationId++; }
+    function scheduleCalculation() { cancelCalculation(); debounce=setTimeout(calculate,180); }
     function calculate() {
       if(activeWorker){activeWorker.terminate();activeWorker=null;}
       const id=++calculationId, startedAt=performance.now(), config=getConfig();
@@ -382,8 +424,8 @@
       if (counts && total>0n) counts.forEach((count,i)=>{ if(!state.empty.includes(i)&&count>bestCount) bestCount=count; });
       document.querySelectorAll(".cell").forEach((cell,i) => {
         const known=state.empty.includes(i); cell.className="cell"; cell.innerHTML=""; cell.style.backgroundColor=""; cell.style.color=""; cell.style.removeProperty("--best-accent"); cell.style.removeProperty("--best-text");
-        if (total === "impossible") { cell.classList.add("no-solution"); cell.disabled=false; cell.setAttribute("aria-label",`${Math.floor(i/COLS)+1}행 ${i%COLS+1}열, 배치 불가능`); return; }
         if (known) { cell.classList.add("known-empty"); cell.disabled=false; cell.setAttribute("aria-label",`${Math.floor(i/COLS)+1}행 ${i%COLS+1}열, 빈칸 확정`); return; }
+        if (total === "impossible") { cell.classList.add("no-solution"); cell.disabled=false; cell.setAttribute("aria-label",`${Math.floor(i/COLS)+1}행 ${i%COLS+1}열, 배치 불가능`); return; }
         cell.disabled=false;
         if (counts && total>0n) {
           const percent=Number(counts[i]*10000n/total)/100;
