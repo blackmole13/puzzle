@@ -334,23 +334,29 @@
         const cell=event.target.closest(".cell");
         if (!cell || drag || !event.isPrimary || event.button!==0) return;
         event.preventDefault();
-        const index=Number(cell.dataset.index), rect=cell.getBoundingClientRect();
-        drag={id:event.pointerId,empty:!state.empty.includes(index),x:event.clientX,y:event.clientY,step:Math.max(1,Math.min(rect.width,rect.height)/2)};
+        const index=Number(cell.dataset.index);
+        drag={id:event.pointerId,empty:!state.empty.includes(index),start:index,end:index,original:new Set(state.empty)};
         host.setPointerCapture(event.pointerId);
         cancelCalculation(); lastResult=null;
         setEmpty(index,drag.empty); paintBoard(null,null);
       });
       function moveDrag(event) {
         if (!drag || event.pointerId!==drag.id) return;
-        const dx=event.clientX-drag.x, dy=event.clientY-drag.y;
-        const steps=Math.max(1,Math.ceil(Math.hypot(dx,dy)/drag.step));
-        let changed=false;
-        for (let i=1;i<=steps;i++) {
-          const cell=document.elementFromPoint(drag.x+dx*i/steps,drag.y+dy*i/steps)?.closest(".cell");
-          if (cell && host.contains(cell) && setEmpty(Number(cell.dataset.index),drag.empty)) changed=true;
+        const rect=host.getBoundingClientRect();
+        const col=Math.max(0,Math.min(COLS-1,Math.floor((event.clientX-rect.left)*COLS/rect.width)));
+        const row=Math.max(0,Math.min(ROWS-1,Math.floor((event.clientY-rect.top)*ROWS/rect.height)));
+        const end=row*COLS+col;
+        if (end===drag.end) return;
+        drag.end=end;
+        const startRow=Math.floor(drag.start/COLS), startCol=drag.start%COLS;
+        const cells=new Set(drag.original);
+        for (let y=Math.min(startRow,row);y<=Math.max(startRow,row);y++) {
+          for (let x=Math.min(startCol,col);x<=Math.max(startCol,col);x++) {
+            if (drag.empty) cells.add(y*COLS+x); else cells.delete(y*COLS+x);
+          }
         }
-        drag.x=event.clientX; drag.y=event.clientY;
-        if (changed) paintBoard(null,null);
+        state.empty=[...cells].sort((a,b)=>a-b);
+        paintBoard(null,null);
       }
       function finishDrag(event) {
         if (!drag || event.pointerId!==drag.id) return;
